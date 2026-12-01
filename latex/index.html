@@ -1,0 +1,1101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaTeX Table Preview</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.css">
+<style>
+  :root { --bg:#191919; --panel:#202020; --line:#2f2f2f; --fg:#e6e6e6; --muted:#9aa0a6; --accent:#60a5fa; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; height:100%; background:var(--bg); color:var(--fg);
+    font-family: ui-sans-serif,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif; font-size:14px; }
+  button, select { font:inherit; color:var(--fg); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  button:hover, select:hover { border-color:var(--muted); }
+  button.on { border-color:var(--accent); color:var(--accent); }
+  .app { height:100%; display:flex; flex-direction:column; }
+  header { display:flex; flex-wrap:wrap; align-items:center; gap:8px 14px; padding:8px 12px; border-bottom:1px solid var(--line); }
+  .title { font-weight:600; letter-spacing:.04em; color:var(--accent); margin-right:auto; white-space:nowrap; }
+  .tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+  .tools .zl { min-width:3.2em; text-align:center; color:var(--muted); font-variant-numeric:tabular-nums; }
+  main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); }
+  main.stack { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(110px,34%) minmax(0,1fr); }
+  main.nocode { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+  main.nocode .editor { display:none; }
+  .editor { border-right:1px solid var(--line); display:flex; min-height:0; }
+  main.stack .editor { border-right:0; border-bottom:1px solid var(--line); }
+  textarea { flex:1; width:100%; resize:none; border:0; outline:0; padding:12px; background:var(--bg); color:var(--fg);
+    font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; tab-size:2; white-space:pre; overflow:auto; }
+  textarea.drag { background:#232a33; }
+  .preview { display:flex; flex-direction:column; min-height:0; min-width:0; }
+  .paper { flex:1; min-height:0; overflow:auto; padding:18px 20px; background:#fff; color:#000; font-family:KaTeX_Main,"Latin Modern Roman","CMU Serif",Georgia,serif; }
+  .paper.dark { background:var(--bg); }
+  .paper.dark #out { filter:invert(.9) hue-rotate(180deg); } /* dark view: invert the paper so tinted cells and colored text stay readable */
+  #out { --tw:468pt; --rw:max(1px,0.4pt); transform-origin:0 0; }
+  .fig { display:table; margin:0 0 18px; }
+  .fig.center { margin-left:auto; margin-right:auto; }
+  .cap { display:block; width:max-content; max-width:min(var(--tw), 100%); margin:0 auto; font-size:10pt; padding:0 0 8px; text-align:justify; }
+  .fig:not(.center) .cap { margin-left:0; }
+  .lt ~ .cap { padding:8px 0 0; }
+  .lt { margin:0; }
+  .fig.center .lt { margin:0 auto; }
+  .lt td { box-sizing:content-box; }
+  .nested { display:inline-block; vertical-align:middle; }
+  .math { margin:8px 0; }
+  .katex { font-size:1em; }
+  .katex-display { margin:0; }
+  .mfb { font-family:KaTeX_Math,serif; }
+  .empty { color:var(--muted); font-family:ui-sans-serif,system-ui,sans-serif; font-size:14px; }
+  #warn { padding:6px 12px; border-top:1px solid var(--line); color:#e0b050; font-size:12px; display:none; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="title">LaTeX TABLE PREVIEW</div>
+    <div class="tools">
+      <select id="ex" title="Load an example"><option value="">Examples…</option></select>
+      <button id="paper" title="Switch the preview between paper and dark">Paper</button>
+      <button id="zo" title="Zoom out">&minus;</button><span class="zl" id="zl">125%</span><button id="zi" title="Zoom in">+</button><button id="fit" title="Fit the table to the width">Fit</button>
+      <button id="code" title="Show or hide the code box">Code</button>
+      <button id="layout" title="Side by side or stacked">Layout</button>
+      <button id="copy">Copy code</button>
+      <button id="clear">Clear</button>
+    </div>
+  </header>
+  <main id="main">
+    <section class="editor"><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste a tabular / table environment, or just rows like:&#10;a &amp; b &amp; c \\&#10;1 &amp; 2 &amp; 3 \\&#10;&#10;(you can also drop a .tex file here)"></textarea></section>
+    <section class="preview">
+      <div class="paper" id="pp"><div id="out"></div></div>
+      <div id="warn"></div>
+    </section>
+  </main>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/katex@0.19.1/dist/katex.min.js"></script>
+<script>
+/* LaTeX table renderer. LTX.render(src) -> { html, warnings }.
+   Parses tabular-style environments (and bare rows) into HTML; math goes through KaTeX. */
+(function (root) {
+'use strict';
+
+var SIZES = { tiny: 5, scriptsize: 7, footnotesize: 8, small: 9, normalsize: 10, large: 12, Large: 14.4, LARGE: 17.28, huge: 20.74, Huge: 24.88 };
+var BASE_COLORS = { black: '#000000', white: '#ffffff', red: '#ff0000', green: '#00ff00', blue: '#0000ff', cyan: '#00ffff', magenta: '#ff00ff', yellow: '#ffff00', gray: '#808080', darkgray: '#404040', lightgray: '#bfbfbf', brown: '#bf8040', lime: '#bfff00', olive: '#808000', orange: '#ff8000', pink: '#ffbfbf', purple: '#bf0040', teal: '#008080', violet: '#800080' };
+var DVIPS = { Red: '#ed1c24', Blue: '#2d2f92', Green: '#00a64f', ForestGreen: '#009b55', RoyalBlue: '#0071bc', NavyBlue: '#006eb8', SkyBlue: '#46c5dd', Orange: '#f58137', Purple: '#8c368c', Gray: '#949698', Yellow: '#fff200', Maroon: '#af3235', Mahogany: '#a9341f', BrickRed: '#b6321c', Cyan: '#00aeef', Magenta: '#ec008c', Violet: '#58429b', Emerald: '#00a99d', Peach: '#f7965a', Salmon: '#f69289', Goldenrod: '#ffdf42', OliveGreen: '#3c8031', TealBlue: '#1ca9ad', Plum: '#92268f', Rhodamine: '#ef559f', Tan: '#da9d76', Bittersweet: '#c04f17', Cerulean: '#00a2e3', Apricot: '#ffad7a', Lavender: '#f49ec4', LimeGreen: '#8dc73e', ProcessBlue: '#00b0f0', WildStrawberry: '#ee2967', RedOrange: '#f26035', Periwinkle: '#7977b8', CornflowerBlue: '#41b0e4', Aquamarine: '#00b5be', Black: '#000000', White: '#ffffff' };
+var TEXT_SYMS = { ss: 'ß', ae: 'æ', AE: 'Æ', oe: 'œ', OE: 'Œ', o: 'ø', O: 'Ø', aa: 'å', AA: 'Å', l: 'ł', L: 'Ł', i: 'ı', j: 'ȷ', dag: '†', ddag: '‡', S: '§', P: '¶', copyright: '©', textregistered: '®', texttrademark: '™', textdegree: '°', textpm: '±', texttimes: '×', textdiv: '÷', textmu: 'µ', textbar: '|', textless: '<', textgreater: '>', textunderscore: '_', textendash: '–', textemdash: '—', textbullet: '•', textdagger: '†', textdaggerdbl: '‡', textsection: '§', textparagraph: '¶', textasciitilde: '~', textasciicircum: '^', textbackslash: '\\', textquotedblleft: '“', textquotedblright: '”', textquoteleft: '‘', textquoteright: '’', ldots: '…', dots: '…', textellipsis: '…', checkmark: '✓', cmark: '✓', xmark: '✗', pounds: '£', euro: '€', textdollar: '$', textpercent: '%', textampersand: '&', textasciitilde_: '~', textperthousand: '‰', textonehalf: '½', textonequarter: '¼', textthreequarters: '¾', ldq: '“', rdq: '”' };
+var DING = { 51: '✓', 52: '✔', 53: '✗', 54: '✘', 55: '✗', 56: '✘', 55.5: '✗', 72: '★', 73: '☆', 108: '●', 109: '○', 110: '■', 111: '□', 113: '❑', 115: '▲', 116: '▼', 117: '◆', 118: '❖', 164: '①', 182: '❶', 172: '①', 33: '✁', 34: '✂' };
+var COMBINING = { '"': '̈', "'": '́', '`': '̀', '^': '̂', '~': '̃', '=': '̄', '.': '̇', u: '̆', v: '̌', H: '̋', c: '̧', k: '̨', r: '̊' };
+var CMD = /\\([a-zA-Z@]+)\*?|\\([\s\S])/y;
+var IGN0 = ['centering', 'noindent', 'par', 'relax', 'strut', 'raggedright', 'raggedleft', 'arraybackslash', 'protect', 'xspace', 'null', 'smallskip', 'medskip', 'bigskip', 'hfill', 'hfil', 'vfill', 'nopagebreak', 'clearpage', 'newpage', 'ignorespaces', 'unskip', 'allowbreak', 'displaystyle', 'textstyle', 'nobreak', 'leavevmode', 'raggedcolumns', 'noalign', 'bgroup', 'egroup', 'unboldmath', 'boldmath', 'footnotesize_', 'tabularnewline'];
+var IGN1 = ['label', 'vspace', 'index', 'phantomsection', 'pagestyle', 'thispagestyle', 'hypertarget', 'nopagebreak', 'enlargethispage', 'vskip', 'setcounter', 'addtocounter', 'captionsetup', 'tabcolsep_'];
+
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function escRe(s) { return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function ext(a, b) { var o = {}, k; for (k in a) o[k] = a[k]; for (k in b) o[k] = b[k]; return o; }
+
+function stripComments(src) {
+  return src.split('\n').map(function (line) {
+    var out = '', i, ch;
+    for (i = 0; i < line.length; i++) {
+      ch = line[i];
+      if (ch === '\\') { out += ch + (line[i + 1] || ''); i++; continue; }
+      if (ch === '%') break;
+      out += ch;
+    }
+    return out;
+  }).join('\n');
+}
+function matchBrace(s, i) { // s[i] === '{'
+  var d = 0, k;
+  for (k = i; k < s.length; k++) {
+    var c = s[k];
+    if (c === '\\') { k++; continue; }
+    if (c === '{') d++;
+    else if (c === '}') { d--; if (d === 0) return k; }
+  }
+  return -1;
+}
+function skipWs(s, i) { while (i < s.length && /\s/.test(s[i])) i++; return i; }
+function readGroup(s, i) { // reads {..} or a single token starting at i
+  i = skipWs(s, i);
+  if (s[i] === '{') {
+    var e = matchBrace(s, i);
+    if (e < 0) return { text: s.slice(i + 1), end: s.length };
+    return { text: s.slice(i + 1, e), end: e + 1 };
+  }
+  if (s[i] === '\\') { CMD.lastIndex = i; var m = CMD.exec(s); if (m) return { text: m[0], end: i + m[0].length }; }
+  return { text: s.charAt(i), end: i + 1 };
+}
+function findEnd(s, from, name) { // index of the \end{name} that closes an env opened just before `from`
+  var open = new RegExp('\\\\begin\\s*\\{' + escRe(name) + '\\}', 'g');
+  var close = new RegExp('\\\\end\\s*\\{' + escRe(name) + '\\}', 'g');
+  var depth = 1, pos = from;
+  while (depth > 0) {
+    open.lastIndex = pos; close.lastIndex = pos;
+    var o = open.exec(s), c = close.exec(s);
+    if (!c) return -1;
+    if (o && o.index < c.index) { depth++; pos = o.index + o[0].length; }
+    else { depth--; if (depth === 0) return c.index; pos = c.index + c[0].length; }
+  }
+  return -1;
+}
+
+function render(src, opts) {
+  opts = opts || {};
+  var warns = {};
+  function W(msg) { warns[msg] = 1; }
+  var macros = {};       // text macros: name -> {n, opt, body}
+  var kmacros = {};      // macros handed to KaTeX
+  var userColors = {};
+  var colTypes = {};
+  var G = { stretch: 1, tcs: 6, extra: 0, rowcolors: null, captionN: 0 };
+
+  /* ---------------- colours & lengths ---------------- */
+  function baseColor(nm) {
+    nm = nm.trim();
+    if (userColors[nm]) return userColors[nm];
+    if (BASE_COLORS[nm]) return BASE_COLORS[nm];
+    if (DVIPS[nm]) return DVIPS[nm];
+    return nm;
+  }
+  function colorCss(model, spec) {
+    spec = (spec || '').trim();
+    if (model) {
+      model = model.replace(/[\[\]]/g, '').trim();
+      var p = spec.split(',').map(function (x) { return parseFloat(x); });
+      if (model === 'HTML') return '#' + spec;
+      if (model === 'rgb') return 'rgb(' + p.map(function (v) { return Math.round(v * 255); }).join(',') + ')';
+      if (model === 'RGB') return 'rgb(' + p.join(',') + ')';
+      if (model === 'gray') { var g = Math.round(p[0] * 255); return 'rgb(' + g + ',' + g + ',' + g + ')'; }
+      if (model === 'cmyk') { var c = p[0], m = p[1], y = p[2], k = p[3]; return 'rgb(' + [c, m, y].map(function (v) { return Math.round(255 * (1 - v) * (1 - k)); }).join(',') + ')'; }
+    }
+    var parts = spec.split('!');
+    var cur = baseColor(parts[0]);
+    var k2 = 1;
+    while (k2 < parts.length) {
+      var pct = parseFloat(parts[k2]);
+      var hasOther = k2 + 1 < parts.length && isNaN(parseFloat(parts[k2 + 1]));
+      var other = hasOther ? baseColor(parts[k2 + 1]) : '#ffffff';
+      cur = 'color-mix(in srgb, ' + cur + ' ' + (isNaN(pct) ? 100 : pct) + '%, ' + other + ')';
+      k2 += hasOther ? 2 : 1;
+    }
+    return cur;
+  }
+  function optModel(s) { // "[HTML]" -> "HTML"
+    return s ? s.replace(/[\[\]]/g, '') : null;
+  }
+  var LEN_ALIAS = { baselineskip: '12pt', parindent: '15pt', arrayrulewidth: '0.4pt', tabcolsep: '6pt', arraycolsep: '5pt', heavyrulewidth: '0.8pt', lightrulewidth: '0.5pt', aboverulesep: '1.72pt', belowrulesep: '2.8pt', doublerulesep: '2pt', fboxsep: '3pt' };
+  function lenCss(str) {
+    if (str == null) return null;
+    str = String(str).trim();
+    var m;
+    if ((m = /^([-+]?\d*\.?\d+)\s*(pt|bp|cm|mm|in|em|ex|px|pc)$/.exec(str))) return m[1] + m[2];
+    if ((m = /^([-+]?\d*\.?\d*)\s*\\(textwidth|linewidth|columnwidth|hsize|paperwidth)$/.exec(str))) {
+      var f = m[1] === '' || m[1] === '+' ? 1 : m[1] === '-' ? -1 : parseFloat(m[1]);
+      return 'calc(' + f + ' * var(--tw))';
+    }
+    if ((m = /^([-+]?\d*\.?\d*)\s*\\([a-zA-Z]+)$/.exec(str)) && LEN_ALIAS[m[2]]) {
+      var f2 = m[1] === '' ? 1 : parseFloat(m[1]);
+      return 'calc(' + f2 + ' * ' + LEN_ALIAS[m[2]] + ')';
+    }
+    return null;
+  }
+  function ptNum(str) {
+    if (str == null) return null;
+    var m = /^\s*([-+]?\d*\.?\d+)\s*(pt|bp|cm|mm|in|em|ex)\s*$/.exec(str);
+    if (!m) return null;
+    var v = parseFloat(m[1]), u = m[2];
+    return u === 'pt' || u === 'bp' ? v : u === 'cm' ? v * 28.45 : u === 'mm' ? v * 2.845 : u === 'in' ? v * 72.27 : u === 'em' ? v * 10 : v * 4.3;
+  }
+
+  /* ---------------- math ---------------- */
+  function kcopy() { var o = {}, k; for (k in kmacros) o[k] = kmacros[k]; return o; }
+  function mathHtml(tex, display) {
+    var K = root.katex;
+    if (!K) { W('KaTeX not loaded - math shown as plain text'); return '<i class="mfb">' + esc(tex) + '</i>'; }
+    try {
+      return K.renderToString(tex, { throwOnError: false, displayMode: !!display, macros: kcopy(), strict: false, trust: false, errorColor: '#e5484d' });
+    } catch (e) { W('Math error: ' + e.message); return '<code>' + esc(tex) + '</code>'; }
+  }
+
+  /* ---------------- inline (text-mode) renderer ---------------- */
+  function txt(text, st) {
+    var h = esc(text), css = [];
+    if (st.b) css.push('font-weight:bold');
+    if (st.i) css.push('font-style:italic');
+    if (st.tt) css.push('font-family:KaTeX_Typewriter,monospace');
+    if (st.sf) css.push('font-family:KaTeX_SansSerif,sans-serif');
+    if (st.sc) css.push('font-variant:small-caps');
+    if (st.u) css.push('text-decoration:underline');
+    if (st.color) css.push('color:' + st.color);
+    if (st.bg) css.push('background:' + st.bg);
+    if (st.size) css.push('font-size:' + st.size + 'pt');
+    return css.length ? '<span style="' + css.join(';') + '">' + h + '</span>' : h;
+  }
+  function boxStyle(st) {
+    var css = [];
+    if (st.color) css.push('color:' + st.color);
+    if (st.bg) css.push('background:' + st.bg);
+    if (st.size) css.push('font-size:' + st.size + 'pt');
+    return css.length ? ' style="' + css.join(';') + '"' : '';
+  }
+  function siUnit(u) {
+    return u.replace(/\\percent/g, '%').replace(/\\per\s*/g, '/').replace(/\\squared/g, '²').replace(/\\cubed/g, '³')
+      .replace(/\\(kilo|milli|micro|mega|giga|centi)\\?/g, function (_, p) { return { kilo: 'k', milli: 'm', micro: 'µ', mega: 'M', giga: 'G', centi: 'c' }[p]; })
+      .replace(/\\(meter|metre)/g, 'm').replace(/\\second/g, 's').replace(/\\gram/g, 'g').replace(/\\hertz/g, 'Hz').replace(/\\byte/g, 'B').replace(/\\degreeCelsius/g, '°C').replace(/\\degree/g, '°').replace(/\\volt/g, 'V').replace(/\\watt/g, 'W')
+      .replace(/\\[a-zA-Z]+/g, '').replace(/[{}]/g, '');
+  }
+  function numFmt(t) {
+    t = t.trim();
+    var m = /^([-+]?[\d.,]+)\s*[eE]\s*([-+]?\d+)$/.exec(t);
+    if (m) return esc(m[1]) + ' × 10<sup>' + esc(m[2].replace(/^\+/, '')) + '</sup>';
+    return esc(t.replace(/\\,/g, ' '));
+  }
+
+  function inl(s, st, depth) {
+    depth = depth || 0;
+    if (depth > 40) return esc(s);
+    var out = '', buf = '', i = 0, n = s.length;
+    function flush() { if (buf) { out += txt(buf, st); buf = ''; } }
+    function ws() { while (i < n && /\s/.test(s[i])) i++; }
+    function A() {
+      ws();
+      if (s[i] === '{') { var g = readGroup(s, i); i = g.end; return g.text; }
+      if (s[i] === '\\') { CMD.lastIndex = i; var m = CMD.exec(s); if (m) { i += m[0].length; return m[0]; } }
+      var t = s.charAt(i); i++; return t;
+    }
+    function O() {
+      ws();
+      if (s[i] === '[') { var e = s.indexOf(']', i); if (e < 0) return null; var t = s.slice(i + 1, e); i = e + 1; return t; }
+      return null;
+    }
+    function sub(str, over) { return inl(str, over ? ext(st, over) : st, depth + 1); }
+    function rest(over) { flush(); out += inl(s.slice(i), ext(st, over), depth + 1); i = n; }
+
+    while (i < n) {
+      var c = s[i];
+      if (c === '\\') {
+        CMD.lastIndex = i;
+        var m = CMD.exec(s);
+        if (!m) { i++; continue; }
+        var nm = m[1] || m[2];
+        i += m[0].length;
+        if (!m[1]) { // symbol commands
+          switch (nm) {
+            case '\\': flush(); out += '<br>'; break;
+            case ',': buf += ' '; break;
+            case ';': case ':': buf += ' '; break;
+            case ' ': buf += ' '; break;
+            case '-': buf += '­'; break;
+            case '&': case '%': case '$': case '#': case '_': case '{': case '}': buf += nm; break;
+            case '|': buf += '‖'; break;
+            case '(': case '[': {
+              var close = nm === '(' ? '\\)' : '\\]';
+              var e = s.indexOf(close, i); if (e < 0) e = n;
+              flush(); out += '<span' + boxStyle(st) + '>' + mathHtml(s.slice(i, e), nm === '[') + '</span>'; i = Math.min(n, e + 2); break;
+            }
+            case '!': case '/': case '@': case ')': case ']': break;
+            default:
+              if (COMBINING[nm]) { var a = A(); buf += (a.charAt(0) + COMBINING[nm]).normalize('NFC') + a.slice(1); }
+              else { W('Unsupported \\' + nm); }
+          }
+          continue;
+        }
+        ws();
+        if (macros[nm]) { // user text macro
+          var mac = macros[nm], args = [], t;
+          for (t = 0; t < mac.n; t++) {
+            if (t === 0 && mac.opt != null) { var o = O(); args.push(o == null ? mac.opt : o); }
+            else args.push(A());
+          }
+          var body = mac.body.replace(/#([1-9])/g, function (_, d) { return args[+d - 1] != null ? args[+d - 1] : ''; });
+          flush(); out += inl(body, st, depth + 1); continue;
+        }
+        if (SIZES[nm] != null) { rest({ size: SIZES[nm] }); continue; }
+        switch (nm) {
+          case 'textbf': flush(); out += sub(A(), { b: 1 }); break;
+          case 'textit': case 'emph': case 'textsl': flush(); out += sub(A(), { i: st.i ? 0 : 1 }); break;
+          case 'texttt': flush(); out += sub(A(), { tt: 1 }); break;
+          case 'textsf': flush(); out += sub(A(), { sf: 1 }); break;
+          case 'textrm': case 'textnormal': case 'textup': case 'textmd': flush(); out += sub(A(), { tt: 0, sf: 0, sc: 0, i: 0, b: nm === 'textmd' ? 0 : st.b }); break;
+          case 'textsc': flush(); out += sub(A(), { sc: 1 }); break;
+          case 'underline': case 'uline': flush(); out += sub(A(), { u: 1 }); break;
+          case 'mbox': case 'hbox': case 'text': case 'textnormal_': case 'texorpdfstring': flush(); out += sub(A()); if (nm === 'texorpdfstring') A(); break;
+          case 'textsuperscript': flush(); out += '<sup>' + sub(A()) + '</sup>'; break;
+          case 'textsubscript': flush(); out += '<sub>' + sub(A()) + '</sub>'; break;
+          case 'bfseries': rest({ b: 1 }); break;
+          case 'mdseries': rest({ b: 0 }); break;
+          case 'itshape': case 'slshape': rest({ i: 1 }); break;
+          case 'upshape': rest({ i: 0 }); break;
+          case 'scshape': rest({ sc: 1 }); break;
+          case 'ttfamily': rest({ tt: 1 }); break;
+          case 'sffamily': rest({ sf: 1 }); break;
+          case 'rmfamily': rest({ tt: 0, sf: 0 }); break;
+          case 'normalfont': rest({ tt: 0, sf: 0, sc: 0, i: 0, b: 0 }); break;
+          case 'bf': rest({ b: 1 }); break;
+          case 'it': rest({ i: 1 }); break;
+          case 'tt': rest({ tt: 1 }); break;
+          case 'sc': rest({ sc: 1 }); break;
+          case 'color': { var mo = O(), sp = A(); rest({ color: colorCss(optModel(mo), sp) }); break; }
+          case 'textcolor': { var mo2 = O(), sp2 = A(); flush(); out += sub(A(), { color: colorCss(mo2, sp2) }); break; }
+          case 'colorbox': { var mo3 = O(), sp3 = A(); flush(); out += '<span style="background:' + colorCss(mo3, sp3) + ';padding:0 3pt">' + sub(A()) + '</span>'; break; }
+          case 'fcolorbox': { var mo4 = O(), b4 = A(), c4 = A(); flush(); out += '<span style="background:' + colorCss(mo4, c4) + ';border:0.4pt solid ' + colorCss(mo4, b4) + ';padding:0 3pt">' + sub(A()) + '</span>'; break; }
+          case 'fbox': case 'framebox': { O(); O(); flush(); out += '<span style="border:0.4pt solid currentColor;padding:2pt 3pt;display:inline-block">' + sub(A()) + '</span>'; break; }
+          case 'hspace': { var hs = lenCss(A()); flush(); out += '<span style="display:inline-block;width:' + (hs || '1em') + '"></span>'; break; }
+          case 'quad': flush(); out += '<span style="display:inline-block;width:1em"></span>'; break;
+          case 'qquad': flush(); out += '<span style="display:inline-block;width:2em"></span>'; break;
+          case 'enspace': flush(); out += '<span style="display:inline-block;width:.5em"></span>'; break;
+          case 'newline': case 'linebreak': flush(); out += '<br>'; O(); break;
+          case 'phantom': flush(); out += '<span style="visibility:hidden">' + sub(A()) + '</span>'; break;
+          case 'hphantom': flush(); out += '<span style="visibility:hidden;height:0;display:inline-block;overflow:hidden">' + sub(A()) + '</span>'; break;
+          case 'vphantom': A(); flush(); out += '<span style="display:inline-block;width:0;height:1em"></span>'; break;
+          case 'rule': { O(); var rw = lenCss(A()), rh = lenCss(A()); flush(); out += '<span style="display:inline-block;background:currentColor;width:' + (rw || '0.4pt') + ';height:' + (rh || '0.4pt') + ';vertical-align:baseline"></span>'; break; }
+          case 'rotatebox': { O(); var ang = parseFloat(A()) || 0; var rb = sub(A()); flush();
+            out += (ang % 360 === 90 || ang % 360 === -270)
+              ? '<span style="display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg)">' + rb + '</span>'
+              : '<span style="display:inline-block;transform:rotate(' + (-ang) + 'deg)">' + rb + '</span>'; break; }
+          case 'raisebox': { var rl = lenCss(A()); O(); O(); var rbx = sub(A()); flush(); out += '<span style="position:relative;bottom:' + (rl || '0') + '">' + rbx + '</span>'; break; }
+          case 'scalebox': { A(); O(); flush(); out += sub(A()); break; }
+          case 'resizebox': case 'adjustbox_': { A(); A(); flush(); out += sub(A()); break; }
+          case 'makebox': { var w1 = O(), al = O(); var mbox = sub(A()); flush(); out += '<span style="display:inline-block;' + (w1 && lenCss(w1) ? 'width:' + lenCss(w1) + ';' : '') + 'text-align:' + ({ l: 'left', r: 'right', c: 'center' }[al || 'c'] || 'center') + '">' + mbox + '</span>'; break; }
+          case 'parbox': { O(); var pw = lenCss(A()); var pb = sub(A()); flush(); out += '<span style="display:inline-block;vertical-align:top;width:' + (pw || 'auto') + '">' + pb + '</span>'; break; }
+          case 'makecell': case 'shortstack': case 'thead': case 'Centerstack': {
+            var al2 = O(); var body2 = A();
+            flush(); out += '<span style="display:inline-block;text-align:' + ({ l: 'left', r: 'right', c: 'center' }[(al2 || (nm === 'shortstack' ? 'c' : 'c')).charAt(0)] || 'center') + '">' + sub(body2) + '</span>'; break;
+          }
+          case 'multicolumn': case 'multirow': W('\\' + nm + ' must be the whole cell'); break;
+          case 'footnote': case 'footnotetext': A(); flush(); out += '<sup>*</sup>'; break;
+          case 'footnotemark': O(); flush(); out += '<sup>*</sup>'; break;
+          case 'cite': case 'citep': case 'citet': case 'citeauthor': case 'citeyear': case 'ref': case 'eqref': case 'autoref': case 'cref': case 'Cref': {
+            O(); O(); var key = A(); flush(); out += nm.indexOf('cite') === 0 ? '[' + esc(key) + ']' : '<span style="color:#888">?</span>'; break; }
+          case 'url': flush(); out += esc(A()); break;
+          case 'href': A(); flush(); out += '<u>' + sub(A()) + '</u>'; break;
+          case 'includegraphics': O(); flush(); out += '<span style="display:inline-block;border:1px dashed #999;padding:1pt 4pt;font-size:.8em;color:#888">' + esc(A()) + '</span>'; break;
+          case 'ding': { var dn = parseInt(A(), 10); buf += DING[dn] || '•'; break; }
+          case 'num': flush(); out += numFmt(A()); break;
+          case 'si': flush(); O(); out += esc(siUnit(A())); break;
+          case 'SI': { O(); var sn = A(); var su = A(); flush(); out += numFmt(sn) + ' ' + esc(siUnit(su)); break; }
+          case 'ensuremath': flush(); out += '<span' + boxStyle(st) + '>' + mathHtml(A(), false) + '</span>'; break;
+          case 'LaTeX': buf += 'LaTeX'; break;
+          case 'TeX': buf += 'TeX'; break;
+          case 'today': buf += new Date().toDateString(); break;
+          case 'begin': {
+            var en = A();
+            if (/^(tabular\*?|tabularx|tabulary|array|longtable\*?)$/.test(en)) {
+              var bi = i, ee = findEnd(s, bi, en);
+              if (ee < 0) { W('Unclosed nested ' + en); break; }
+              var inner = s.slice(bi, ee);
+              var em = /\\end\s*\{[^}]*\}/y; em.lastIndex = ee; var emm = em.exec(s);
+              i = ee + (emm ? emm[0].length : 0);
+              flush();
+              out += '<span class="nested">' + envTable(en, inner, { size: st.size, nested: true }).html + '</span>';
+            } else {
+              if (en === 'minipage') { O(); A(); } else if (en === 'adjustbox') { A(); }
+              flush(); // other environments: just render their content
+              var ee2 = findEnd(s, i, en);
+              if (ee2 >= 0) {
+                var em2 = /\\end\s*\{[^}]*\}/y; em2.lastIndex = ee2; var emm2 = em2.exec(s);
+                out += '<span style="display:inline-block;vertical-align:top;' + (en === 'center' ? 'text-align:center' : '') + '">' + sub(s.slice(i, ee2)) + '</span>';
+                i = ee2 + (emm2 ? emm2[0].length : 0);
+              }
+            }
+            break;
+          }
+          case 'end': A(); break;
+          default:
+            if (TEXT_SYMS[nm] != null) { buf += TEXT_SYMS[nm]; }
+            else if (nm === 'c' || nm === 'v' || nm === 'u' || nm === 'H' || nm === 'k' || nm === 'r') { var a2 = A(); buf += (a2.charAt(0) + COMBINING[nm]).normalize('NFC') + a2.slice(1); }
+            else if (IGN0.indexOf(nm) >= 0) { /* nothing */ }
+            else if (IGN1.indexOf(nm) >= 0) { O(); A(); }
+            else if (/^(hline|toprule|midrule|bottomrule|cline|cmidrule|addlinespace|rowcolor|cellcolor)$/.test(nm)) { W('\\' + nm + ' in an unexpected place was ignored'); }
+            else { W('Unsupported \\' + nm); }
+        }
+        continue;
+      }
+      if (c === '{') { var g = readGroup(s, i); flush(); out += inl(g.text, st, depth + 1); i = g.end; continue; }
+      if (c === '}') { i++; continue; }
+      if (c === '$') {
+        flush();
+        var dbl = s[i + 1] === '$', start = i + (dbl ? 2 : 1), j = start;
+        while (j < n) { if (s[j] === '\\') { j += 2; continue; } if (s[j] === '$') break; j++; }
+        out += '<span' + boxStyle(st) + '>' + mathHtml(s.slice(start, j), dbl) + '</span>';
+        i = Math.min(n, j + (dbl ? 2 : 1)); continue;
+      }
+      if (c === '~') { buf += ' '; i++; continue; }
+      if (c === '-') {
+        if (s.substr(i, 3) === '---') { buf += '—'; i += 3; } else if (s.substr(i, 2) === '--') { buf += '–'; i += 2; } else { buf += '-'; i++; }
+        continue;
+      }
+      if (c === '`') { if (s[i + 1] === '`') { buf += '“'; i += 2; } else { buf += '‘'; i++; } continue; }
+      if (c === "'") { if (s[i + 1] === "'") { buf += '”'; i += 2; } else { buf += '’'; i++; } continue; }
+      if (c === '#') { i++; continue; }
+      buf += c; i++;
+    }
+    flush();
+    return out;
+  }
+
+  /* ---------------- document-level definitions ---------------- */
+  function extractDefs(s) {
+    var re = /\\(newcommand|renewcommand|providecommand|DeclareRobustCommand|def|gdef|edef|newcolumntype|definecolor|DeclareMathOperator|DeclareMathSymbol_|newcolumntype|setlength|addtolength|renewcommand)\b\*?/g;
+    var out = '', pos = 0, m;
+    while ((m = re.exec(s))) {
+      var kind = m[1], i = m.index + m[0].length, start = m.index, g1, g2, g3, name, n = 0, opt = null;
+      i = skipWs(s, i);
+      if (kind === 'newcommand' || kind === 'renewcommand' || kind === 'providecommand' || kind === 'DeclareRobustCommand') {
+        g1 = readGroup(s, i); name = g1.text.replace(/^\\/, ''); i = g1.end; i = skipWs(s, i);
+        if (s[i] === '[') { var e = s.indexOf(']', i); n = parseInt(s.slice(i + 1, e), 10) || 0; i = skipWs(s, e + 1); }
+        if (s[i] === '[') { var e2 = s.indexOf(']', i); opt = s.slice(i + 1, e2); i = skipWs(s, e2 + 1); }
+        g2 = readGroup(s, i); i = g2.end;
+        if (name === 'arraystretch') { var v = parseFloat(g2.text); if (!isNaN(v)) G.stretch = v; }
+        else if (/^[a-zA-Z@]+$/.test(name)) {
+          if (!(kind === 'providecommand' && macros[name])) {
+            macros[name] = { n: n, opt: opt, body: g2.text };
+            if (opt == null) kmacros['\\' + name] = g2.text;
+          }
+        }
+      } else if (kind === 'def' || kind === 'gdef' || kind === 'edef') {
+        var mm = /^\\([a-zA-Z@]+)((?:#\d)*)/.exec(s.slice(i));
+        if (!mm) { continue; }
+        i += mm[0].length; name = mm[1]; n = mm[2].length / 2;
+        g2 = readGroup(s, i); i = g2.end;
+        if (name === 'arraystretch') { var v2 = parseFloat(g2.text); if (!isNaN(v2)) G.stretch = v2; }
+        else { macros[name] = { n: n, opt: null, body: g2.text }; kmacros['\\' + name] = g2.text; }
+      } else if (kind === 'newcolumntype') {
+        g1 = readGroup(s, i); i = g1.end; i = skipWs(s, i);
+        if (s[i] === '[') { var e3 = s.indexOf(']', i); n = parseInt(s.slice(i + 1, e3), 10) || 0; i = skipWs(s, e3 + 1); }
+        g2 = readGroup(s, i); i = g2.end;
+        colTypes[g1.text] = { n: n, body: g2.text };
+      } else if (kind === 'definecolor') {
+        g1 = readGroup(s, i); g2 = readGroup(s, g1.end); g3 = readGroup(s, g2.end); i = g3.end;
+        userColors[g1.text.trim()] = colorCss(g2.text, g3.text);
+      } else if (kind === 'DeclareMathOperator') {
+        g1 = readGroup(s, i); g2 = readGroup(s, g1.end); i = g2.end;
+        kmacros[g1.text] = '\\operatorname{' + g2.text + '}';
+      } else if (kind === 'setlength' || kind === 'addtolength') {
+        g1 = readGroup(s, i); g2 = readGroup(s, g1.end); i = g2.end;
+        var nm2 = g1.text.replace(/^\\/, '');
+        var val = ptNum(g2.text);
+        if (val != null && kind === 'setlength') {
+          if (nm2 === 'tabcolsep') G.tcs = val;
+          else if (nm2 === 'extrarowheight') G.extra = val;
+        }
+        // keep the text of other \setlength calls out of the output
+      }
+      out += s.slice(pos, start); pos = i; re.lastIndex = i;
+    }
+    out += s.slice(pos);
+    return out;
+  }
+
+  /* ---------------- column specs ---------------- */
+  function expandStar(spec) {
+    var guard = 0;
+    while (guard++ < 20) {
+      var k = spec.indexOf('*{');
+      if (k < 0) break;
+      var a = readGroup(spec, k + 1), j = skipWs(spec, a.end);
+      if (spec[j] !== '{') break;
+      var b = readGroup(spec, j), rep = '', t;
+      for (t = 0; t < (parseInt(a.text, 10) || 0); t++) rep += b.text;
+      spec = spec.slice(0, k) + rep + spec.slice(b.end);
+    }
+    return spec;
+  }
+  function expandColTypes(spec) {
+    var out = '', i = 0, GRP = '@!><pmbwW';
+    while (i < spec.length) {
+      var ch = spec[i];
+      if (colTypes[ch]) {
+        var ct = colTypes[ch], args = [], t;
+        i++;
+        for (t = 0; t < ct.n; t++) { var g = readGroup(spec, i); args.push(g.text); i = g.end; }
+        out += ct.body.replace(/#([1-9])/g, function (_, d) { return args[+d - 1] || ''; });
+        continue;
+      }
+      out += ch; i++;
+      if (GRP.indexOf(ch) >= 0 && spec[i] === '{') { var g2 = readGroup(spec, i); out += spec.slice(i, g2.end); i = g2.end; }
+    }
+    return out;
+  }
+  function applyPre(col) {
+    var p = col.pre || '';
+    if (/\\centering/.test(p)) col.a = 'c';
+    else if (/\\raggedright/.test(p)) col.a = 'l';
+    else if (/\\raggedleft/.test(p)) col.a = 'r';
+    col.pre = p.replace(/\\(centering|raggedright|raggedleft|arraybackslash|tabularnewline)/g, '');
+  }
+  function parseSpec(spec, math) {
+    spec = expandColTypes(expandStar(expandColTypes(spec || '')));
+    var cols = [], vl = [], sep = [], pre = '', i = 0, fill = false, n = spec.length;
+    function Gp() { var g = readGroup(spec, i); i = g.end; return g.text; }
+    while (i < n) {
+      var ch = spec[i];
+      if (ch === '|') { vl[cols.length] = (vl[cols.length] || 0) + 1; i++; continue; }
+      if (/\s/.test(ch)) { i++; continue; }
+      if (ch === '@' || ch === '!') {
+        i++; var t = Gp();
+        if (ch === '@') {
+          var hm = /^\s*\\hspace\*?\{([^}]*)\}\s*$/.exec(t);
+          if (/extracolsep/.test(t)) { fill = true; sep[cols.length] = { pad: '0' }; }
+          else if (hm) sep[cols.length] = { pad: lenCss(hm[1]) || '0' };
+          else { sep[cols.length] = { pad: '0' }; if (t.trim()) W('Text inside @{...} in a column spec is not shown'); }
+        }
+        continue;
+      }
+      if (ch === '>') { i++; pre += Gp(); continue; }
+      if (ch === '<') { i++; var po = Gp(); if (cols.length) cols[cols.length - 1].post = (cols[cols.length - 1].post || '') + po; continue; }
+      var col = null;
+      if (ch === 'l' || ch === 'L') { col = { a: 'l' }; i++; }
+      else if (ch === 'c' || ch === 'C') { col = { a: 'c' }; i++; }
+      else if (ch === 'r' || ch === 'R') { col = { a: 'r' }; i++; }
+      else if (ch === 'J') { col = { a: 'l' }; i++; }
+      else if (ch === 'X') { col = { a: 'l', X: true }; i++; }
+      else if (ch === 'S' || ch === 's') { i++; col = { a: 'c' }; if (spec[skipWs(spec, i)] === '[') { var e = spec.indexOf(']', i); i = e + 1; } }
+      else if (ch === 'D') { i++; Gp(); Gp(); Gp(); col = { a: 'r' }; }
+      else if (ch === 'p' || ch === 'm' || ch === 'b') { i++; col = { a: 'l', w: lenCss(Gp()), v: ch === 'p' ? 'top' : ch === 'm' ? 'middle' : 'bottom' }; }
+      else if (ch === 'w' || ch === 'W') { i++; var al = Gp(); col = { a: al === 'r' ? 'r' : al === 'c' ? 'c' : 'l', w: lenCss(Gp()) }; }
+      else { i++; W('Unsupported column type "' + ch + '"'); continue; }
+      col.pre = pre; pre = ''; applyPre(col); col.math = !!math;
+      cols.push(col);
+    }
+    return { cols: cols, vl: vl, sep: sep, fill: fill };
+  }
+
+  /* ---------------- row splitting ---------------- */
+  function splitRows(body) {
+    var rows = [], cells = [], cur = '', depth = 0, math = 0, env = 0, i = 0, n = body.length, c, m;
+    while (i < n) {
+      c = body[i];
+      if (c === '\\') {
+        var rest = body.slice(i, i + 60);
+        if (!depth && !env && !math) {
+          if (body[i + 1] === '\\') {
+            i += 2;
+            if (body[i] === '*') i++;
+            var ex = null, mm = /^\s*\[([^\]]*)\]/.exec(body.slice(i, i + 40));
+            if (mm && /^[\s\d.\-+a-zA-Z\\]*$/.test(mm[1]) && lenCss(mm[1].trim())) { ex = mm[1].trim(); i += mm[0].length; }
+            cells.push(cur); cur = ''; rows.push({ cells: cells, extra: ex }); cells = []; continue;
+          }
+          if ((m = /^\\(tabularnewline|cr)(?![a-zA-Z])/.exec(rest))) {
+            i += m[0].length; cells.push(cur); cur = ''; rows.push({ cells: cells, extra: null }); cells = []; continue;
+          }
+        }
+        if ((m = /^\\begin\s*\{[^}]*\}/.exec(rest))) { env++; cur += m[0]; i += m[0].length; continue; }
+        if ((m = /^\\end\s*\{[^}]*\}/.exec(rest))) { env = Math.max(0, env - 1); cur += m[0]; i += m[0].length; continue; }
+        if (body[i + 1] === '(' || body[i + 1] === '[') { math = 2; }
+        else if (body[i + 1] === ')' || body[i + 1] === ']') { math = 0; }
+        cur += c + (body[i + 1] || ''); i += 2; continue;
+      }
+      if (c === '{') depth++;
+      else if (c === '}') depth = Math.max(0, depth - 1);
+      else if (c === '$') {
+        if (body[i + 1] === '$') { cur += '$$'; i += 2; math = math === 3 ? 0 : 3; continue; }
+        math = math === 1 ? 0 : (math === 0 ? 1 : math);
+      } else if (c === '&' && !depth && !env && !math) { cells.push(cur); cur = ''; i++; continue; }
+      cur += c; i++;
+    }
+    cells.push(cur);
+    rows.push({ cells: cells, extra: null });
+    return rows;
+  }
+
+  /* leading rule commands of a row */
+  function takeLeading(s) {
+    var rules = [], rowcolor = null, m, guard = 0;
+    while (guard++ < 50) {
+      if ((m = /^\s*\\(hline|firsthline|lasthline|toprule|midrule|bottomrule|hdashline)(?![a-zA-Z])(\s*\[([^\]]*)\])?/.exec(s))) {
+        var k = m[1], th = lenCss(m[3]);
+        if (k === 'toprule') rules.push({ t: 'rule', th: th || '0.8pt', booktabs: 'top' });
+        else if (k === 'bottomrule') rules.push({ t: 'rule', th: th || '0.8pt', booktabs: 'bottom' });
+        else if (k === 'midrule') rules.push({ t: 'rule', th: th || '0.5pt', booktabs: 'mid' });
+        else if (k === 'hdashline') rules.push({ t: 'rule', th: '0.4pt', dashed: true });
+        else rules.push({ t: 'rule', th: '0.4pt' });
+        s = s.slice(m[0].length); continue;
+      }
+      if ((m = /^\s*\\cmidrule\s*(?:\(([^)]*)\))?\s*(?:\[[^\]]*\])?\s*\{\s*(\d+)\s*-\s*(\d+)\s*\}/.exec(s))) {
+        var tr = m[1] || '', pr = { a: +m[2], b: +m[3], tl: /l/.test(tr), tr: /r/.test(tr) }, lr = rules[rules.length - 1];
+        if (lr && lr.parts && lr.booktabs === 'mid') lr.parts.push(pr); else rules.push({ t: 'rule', th: '0.5pt', booktabs: 'mid', parts: [pr] });
+        s = s.slice(m[0].length); continue;
+      }
+      if ((m = /^\s*\\(cline|cdashline)\s*\{\s*(\d+)\s*-\s*(\d+)\s*\}/.exec(s))) {
+        var pr2 = { a: +m[2], b: +m[3] }, lr2 = rules[rules.length - 1], dsh = m[1] === 'cdashline';
+        if (lr2 && lr2.parts && !lr2.booktabs && !!lr2.dashed === dsh) lr2.parts.push(pr2); else rules.push({ t: 'rule', th: '0.4pt', parts: [pr2], dashed: dsh });
+        s = s.slice(m[0].length); continue;
+      }
+      if ((m = /^\s*\\specialrule\s*\{([^}]*)\}\s*\{([^}]*)\}\s*\{([^}]*)\}/.exec(s))) {
+        rules.push({ t: 'rule', th: lenCss(m[1]) || '0.5pt', booktabs: 'mid', above: lenCss(m[2]) || '0', below: lenCss(m[3]) || '0' });
+        s = s.slice(m[0].length); continue;
+      }
+      if ((m = /^\s*\\Xhline\s*\{([^}]*)\}/.exec(s))) { rules.push({ t: 'rule', th: lenCss(m[1]) || '0.8pt' }); s = s.slice(m[0].length); continue; }
+      if ((m = /^\s*\\hhline\s*\{([^}]*)\}/.exec(s))) {
+        rules.push({ t: 'rule', th: '0.4pt', dbl: /=/.test(m[1]) });
+        s = s.slice(m[0].length); continue;
+      }
+      if ((m = /^\s*\\addlinespace(?:\s*\[([^\]]*)\])?/.exec(s))) { rules.push({ t: 'space', h: lenCss(m[1]) || '5pt' }); s = s.slice(m[0].length); continue; }
+      if ((m = /^\s*\\rowcolor\s*(\[[^\]]*\])?\s*\{([^}]*)\}(\s*\[[^\]]*\])?/.exec(s))) { rowcolor = colorCss(optModel(m[1]), m[2]); s = s.slice(m[0].length); continue; }
+      if ((m = /^\s*\\noalign\s*\{/.exec(s))) {
+        var e = matchBrace(s, m[0].length - 1);
+        var inner = takeLeading(s.slice(m[0].length, e));
+        inner.rules.forEach(function (r) { rules.push(r); });
+        s = s.slice(e + 1); continue;
+      }
+      if ((m = /^\s*\\(vspace|vskip)\*?\s*\{[^}]*\}/.exec(s))) { s = s.slice(m[0].length); continue; }
+      break;
+    }
+    return { rules: rules, rowcolor: rowcolor, rest: s };
+  }
+
+  /* one table cell source -> model */
+  function parseCellSrc(s) {
+    s = s.trim();
+    var cell = { colspan: 1, rowspan: 1, spec: null, bg: null }, guard = 0, m;
+    while (guard++ < 6) {
+      if ((m = /^\\cellcolor\s*(\[[^\]]*\])?\s*\{/.exec(s))) {
+        var g = readGroup(s, m[0].length - 1); cell.bg = colorCss(optModel(m[1]), g.text); s = s.slice(g.end).trim(); continue;
+      }
+      if (/^\\multicolumn\s*\{/.test(s)) {
+        var a = readGroup(s, s.indexOf('{')), b = readGroup(s, a.end), c = readGroup(s, b.end);
+        cell.colspan = parseInt(a.text, 10) || 1; cell.spec = parseSpec(b.text, false);
+        s = s.slice(0, 0) + c.text.trim() + s.slice(c.end).trim(); continue;
+      }
+      if (/^\\multirow\*?\s*(\[[^\]]*\])?\s*\{/.test(s)) {
+        var q = s.indexOf('{'), pa = readGroup(s, q), pw = readGroup(s, pa.end), j = skipWs(s, pw.end);
+        if (s[j] === '[') j = s.indexOf(']', j) + 1;
+        var pc = readGroup(s, j);
+        cell.rowspan = Math.abs(parseInt(pa.text, 10)) || 1; cell.mrw = pw.text.trim() === '*' ? null : lenCss(pw.text);
+        s = pc.text.trim() + s.slice(pc.end).trim(); continue;
+      }
+      break;
+    }
+    cell.raw = s;
+    return cell;
+  }
+
+  /* ---------------- table build ---------------- */
+  function extractCaptions(s, eatBreak) { // returns {rest, caps:[{text, star, order}]}
+    var caps = [], out = '', pos = 0, re = /\\caption(of\s*\{[^}]*\})?(\*)?\s*(\[[^\]]*\])?\s*\{/g, m;
+    while ((m = re.exec(s))) {
+      var e = matchBrace(s, m.index + m[0].length - 1);
+      if (e < 0) break;
+      caps.push({ text: s.slice(m.index + m[0].length, e), star: !!m[2], at: out.length + (m.index - pos) });
+      out += s.slice(pos, m.index); pos = e + 1;
+      if (eatBreak) { var br = /^\s*(\\\\|\\tabularnewline)/.exec(s.slice(pos, pos + 30)); if (br) pos += br[0].length; }
+      re.lastIndex = pos;
+    }
+    out += s.slice(pos);
+    return { rest: out, caps: caps };
+  }
+  function longtableBody(b) {
+    var re = /\\(endfirsthead|endhead|endfoot|endlastfoot)(?![a-zA-Z])/g, chunks = [], last = 0, m;
+    while ((m = re.exec(b))) { chunks.push({ text: b.slice(last, m.index), end: m[1] }); last = m.index + m[0].length; }
+    var body = b.slice(last);
+    if (!chunks.length) return b;
+    var first = null, head = null, foot = null, lastfoot = null;
+    chunks.forEach(function (c) {
+      if (c.end === 'endfirsthead') first = c.text; else if (c.end === 'endhead') { if (head == null) head = c.text; }
+      else if (c.end === 'endfoot') { if (foot == null) foot = c.text; } else if (c.end === 'endlastfoot') lastfoot = c.text;
+    });
+    return (first != null ? first : (head || '')) + body + (lastfoot != null ? lastfoot : '');
+  }
+
+  function envTable(name, body, o) {
+    o = o || {};
+    var i = 0, width = null, spec = '', math = name === 'array';
+    function g() { i = skipWs(body, i); var gg = readGroup(body, i); i = gg.end; return gg.text; }
+    function opt() { i = skipWs(body, i); if (body[i] === '[') { var e = body.indexOf(']', i); var t = body.slice(i + 1, e); i = e + 1; return t; } return null; }
+    if (name !== 'bare') {
+      if (name === 'tabular*' || name === 'tabularx' || name === 'tabulary') { width = g(); opt(); spec = g(); }
+      else { opt(); spec = g(); opt(); }
+      body = body.slice(i);
+    }
+    var caps = [];
+    if (/^longtable/.test(name)) {
+      var cx = extractCaptions(body, true); body = cx.rest; caps = cx.caps;
+      body = body.replace(/\\label\s*\{[^}]*\}/g, '');
+      body = longtableBody(body);
+    }
+    var ps = parseSpec(spec, math);
+    var cols = ps.cols;
+
+    var rows = splitRows(body), items = [], dataN = 0;
+    rows.forEach(function (r, ri) {
+      var lead = takeLeading(r.cells[0]);
+      r.cells[0] = lead.rest;
+      lead.rules.forEach(function (x) {
+        if (x.t === 'rule' && x.booktabs && !x.parts) {
+          var ab = x.above != null ? x.above : (x.booktabs === 'top' ? null : '1.72pt');
+          var be = x.below != null ? x.below : (x.booktabs === 'bottom' ? null : '2.8pt');
+          if (ab && ab !== '0') items.push({ t: 'space', h: ab });
+          items.push(x);
+          if (be && be !== '0') items.push({ t: 'space', h: be });
+        } else if (x.t === 'rule' && x.booktabs && x.parts) {
+          items.push({ t: 'space', h: '1.72pt' }); items.push(x); items.push({ t: 'space', h: '2.8pt' });
+        } else items.push(x);
+      });
+      var isLast = ri === rows.length - 1;
+      var allEmpty = r.cells.length === 1 && !r.cells[0].trim();
+      if (allEmpty && (isLast || lead.rules.length)) return;
+      if (/^\s*\\(endhead|endfoot)/.test(r.cells[0])) return;
+      dataN++;
+      items.push({ t: 'row', cells: r.cells.map(parseCellSrc), bg: lead.rowcolor, n: dataN });
+      if (r.extra) { var h = lenCss(r.extra); if (h) items.push({ t: 'space', h: h }); }
+    });
+
+    var N = cols.length;
+    items.forEach(function (it) {
+      if (it.t !== 'row') return;
+      var tot = 0; it.cells.forEach(function (c) { tot += c.colspan; });
+      if (tot > N) N = tot;
+    });
+    while (cols.length < N) cols.push({ a: 'l', pre: '', math: math });
+    if (!N) return { html: '', N: 0 };
+
+    var hasV = ps.vl.some(function (v) { return v > 0; });
+    items.forEach(function (it) { if (it.t === 'row') it.cells.forEach(function (c) { if (c.spec && (c.spec.vl[0] || c.spec.vl[1])) hasV = true; }); });
+    return { html: tableHtml({ name: name, cols: cols, vl: ps.vl, sep: ps.sep, items: items, N: N, width: width, hasV: hasV, fill: ps.fill, size: o.size, math: math, rc: o.rc }), N: N, caps: caps };
+  }
+
+  function bar(n) {
+    if (!n) return '';
+    return n >= 2 ? 'calc(var(--rw) * 3) double currentColor' : 'var(--rw) solid currentColor';
+  }
+  function cellContent(cell, col, math) {
+    var raw = cell.raw;
+    var spec = cell.spec ? cell.spec.cols[0] : null;
+    var c = spec || col;
+    var align = c.a, pre = c.pre || '', post = c.post || '';
+    var al = /^\s*\\(centering|raggedright|raggedleft)/.exec(raw);
+    if (al) { align = al[1] === 'centering' ? 'c' : al[1] === 'raggedleft' ? 'r' : 'l'; raw = raw.slice(al[0].length); }
+    var html;
+    if (math && !/^\s*$/.test(raw)) html = '<span>' + mathHtml(pre + raw + post, false) + '</span>';
+    else html = inl(pre + ' ' + raw + ' ' + post, {}, 0);
+    if (!html.trim()) html = '&#8203;';
+    return { html: html, align: align };
+  }
+
+  function tableHtml(T) {
+    var N = T.N, items = T.items, occ = [], k;
+    for (k = 0; k < N; k++) occ.push(0);
+    function padAt(b, override) { var s = override === undefined ? T.sep[b] : override; return s ? s.pad : G.tcs + 'pt'; }
+    var dataPos = [];
+    items.forEach(function (it, idx) { if (it.t === 'row') dataPos.push(idx); });
+    var dataIdx = 0, trs = [], prevRule = false;
+    var rc = T.rc;
+
+    function vlines(c) { // per-column border/padding for filler rows
+      var l = T.vl[c], r = T.vl[c + 1];
+      return (l ? 'border-left:' + bar(l) + ';' : '') + (r && c === N - 1 ? 'border-right:' + bar(r) + ';' : '');
+    }
+    function fillerCells(it, isRule) { // one <td> per free stretch of columns (columns under a rowspan are skipped)
+      var desc = [], kk;
+      for (kk = 0; kk < N; kk++) desc.push({ skip: occ[kk] > 0, line: !isRule || !it.parts, start: kk === 0, tl: false, tr: false });
+      if (isRule && it.parts) {
+        it.parts.forEach(function (pt) {
+          var from = Math.max(1, pt.a) - 1, to = Math.min(N, pt.b) - 1;
+          for (kk = from; kk <= to; kk++) desc[kk].line = true;
+          if (from <= to) { desc[from].start = true; desc[from].tl = !!pt.tl; desc[to].tr = !!pt.tr; if (to + 1 < N) desc[to + 1].start = true; }
+        });
+      }
+      var html = '', i = 0;
+      while (i < N) {
+        if (desc[i].skip) { i++; continue; }
+        var j = i;
+        if (!T.hasV || (isRule && it.booktabs)) {
+          while (j + 1 < N && !desc[j + 1].skip && desc[j + 1].line === desc[i].line && !desc[j + 1].start && !desc[j].tr) j++;
+        }
+        var style = 'padding:0;' + (isRule ? '' : 'height:' + it.h + ';');
+        if (T.hasV && !(isRule && it.booktabs)) style += vlines(i);
+        var inner = '';
+        if (isRule && desc[i].line) {
+          inner = '<div style="border-top:' + it.th + (it.dashed ? ' dashed' : ' solid') + ' currentColor;' +
+            (desc[i].tl || desc[j].tr ? 'margin:0 ' + (desc[j].tr ? '5pt' : '0') + ' 0 ' + (desc[i].tl ? '5pt' : '0') + ';' : '') +
+            (it.dbl ? 'height:2pt;border-bottom:' + it.th + ' solid currentColor;box-sizing:content-box;' : '') +
+            (prevRule ? 'margin-top:2pt;' : '') + '"></div>';
+        }
+        html += '<td' + (j > i ? ' colspan="' + (j - i + 1) + '"' : '') + ' style="' + style + '">' + inner + '</td>';
+        i = j + 1;
+      }
+      return html;
+    }
+    items.forEach(function (it, idx) {
+      if (it.t === 'space') {
+        trs.push('<tr class="sp" style="line-height:0;font-size:0">' + fillerCells(it, false) + '</tr>'); prevRule = false; return;
+      }
+      if (it.t === 'rule') {
+        trs.push('<tr class="rl" style="line-height:0;font-size:0">' + fillerCells(it, true) + '</tr>'); prevRule = true; return;
+      }
+      prevRule = false;
+      // data row
+      var cov = occ.map(function (v) { return v > 0; }), occNew = occ.map(function () { return 0; });
+      var col = 0, tds3 = '';
+      var bg = it.bg || (rc && it.n >= rc.start ? (it.n % 2 === 1 ? rc.c1 : rc.c2) : null);
+      it.cells.forEach(function (cell) {
+        if (col < N && cov[col]) { col += cell.colspan; return; }
+        if (col >= N) return;
+        var span = Math.min(cell.colspan, N - col), end = col + span;
+        var colDef = T.cols[col];
+        var cc = cellContent(cell, colDef, T.math);
+        var padL = padAt(col, cell.spec ? (cell.spec.sep[0] || null) : undefined), padR = padAt(end, cell.spec ? (cell.spec.sep[1] || null) : undefined);
+        var bl = cell.spec ? cell.spec.vl[0] : T.vl[col], br = cell.spec ? cell.spec.vl[1] : T.vl[end];
+        var cdef = cell.spec ? cell.spec.cols[0] : colDef;
+        var va = cell.rowspan > 1 ? 'middle' : (cdef && cdef.v) || 'baseline';
+        var st = ['text-align:' + (cc.align === 'c' ? 'center' : cc.align === 'r' ? 'right' : 'left'), 'vertical-align:' + va, 'padding:' + (G.extra ? G.extra + 'pt' : '0') + ' ' + padR + ' 0 ' + padL];
+        if (bl) st.push('border-left:' + bar(bl));
+        if (br) st.push('border-right:' + bar(br));
+        var cb = cell.bg || bg;
+        if (cb) st.push('background:' + cb);
+        if (span === 1 && cdef && cdef.w) { st.push('width:' + cdef.w); st.push('min-width:' + cdef.w); }
+        if (span === 1 && !cell.spec && colDef && colDef.w) { /* already set */ }
+        var attrs = '';
+        if (span > 1) attrs += ' colspan="' + span + '"';
+        if (cell.rowspan > 1) {
+          var lastRow = Math.min(dataIdx + cell.rowspan - 1, dataPos.length - 1);
+          var rs = dataPos[lastRow] - idx + 1;
+          if (rs > 1) attrs += ' rowspan="' + rs + '"';
+          for (var q = col; q < end; q++) occNew[q] = cell.rowspan - 1;
+        }
+        tds3 += '<td' + attrs + ' style="' + st.join(';') + '">' + cc.html + '</td>';
+        col = end;
+      });
+      for (k = 0; k < N; k++) occ[k] = cov[k] ? occ[k] - 1 : occNew[k];
+      dataIdx++;
+      trs.push('<tr>' + tds3 + '</tr>');
+    });
+
+    var size = T.size || 10;
+    var wcss = T.width ? lenCss(T.width) : null;
+    var style = 'font-size:' + size + 'pt;line-height:' + (1.2 * G.stretch).toFixed(3) + ';border-collapse:collapse;border-spacing:0' + (wcss ? ';width:' + wcss : '');
+    return '<table class="lt" style="' + style + '"><tbody>' + trs.join('') + '</tbody></table>';
+  }
+
+  /* ---------------- top level ---------------- */
+  function sizeIn(text) {
+    var re = /\\(tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)(?![a-zA-Z])/g, m, last = null;
+    while ((m = re.exec(text))) last = SIZES[m[1]];
+    return last;
+  }
+  function capHtml(c, numbered) {
+    var label = '';
+    if (numbered && !c.star) { G.captionN++; label = '<b>Table ' + G.captionN + ':</b> '; }
+    return '<div class="cap">' + label + inl(c.text, {}, 0) + '</div>';
+  }
+  var MATHENV = /\\begin\s*\{(equation|align|gather|multline|eqnarray|matrix|pmatrix|bmatrix|Bmatrix|vmatrix|Vmatrix|cases|alignat)(\*?)\}/;
+  function textSeg(text, ctx) { // text between tables: captions, centering, sizes, stand-alone math
+    var other = '';
+    var numbered = /\\begin\s*\{table\*?\}/.test(src) || /\\captionof\s*\{table\}/.test(text);
+    var m1 = /\\end\s*\{table\*?\}/.exec(text);
+    var head = m1 ? text.slice(0, m1.index) : text, tail = m1 ? text.slice(m1.index + m1[0].length) : '';
+    var ch = extractCaptions(head), ct = extractCaptions(tail), headCaps = '', tailCaps = '';
+    ch.caps.forEach(function (c) { headCaps += capHtml(c, numbered); });
+    ct.caps.forEach(function (c) { tailCaps += capHtml(c, numbered); });
+    var rest = ch.rest + ' ' + ct.rest, m;
+    while ((m = MATHENV.exec(rest))) {
+      var nm = m[1] + m[2], e = findEnd(rest, m.index + m[0].length, nm);
+      if (e < 0) break;
+      var emm = /\\end\s*\{[^}]*\}/y; emm.lastIndex = e; var endLen = emm.exec(rest)[0].length;
+      other += '<div class="math">' + mathHtml(rest.slice(m.index, e + endLen), true) + '</div>';
+      rest = rest.slice(0, m.index) + rest.slice(e + endLen);
+    }
+    var dm = /\$\$([\s\S]*?)\$\$|\\\[([\s\S]*?)\\\]/g;
+    while ((m = dm.exec(rest))) other += '<div class="math">' + mathHtml(m[1] != null ? m[1] : m[2], true) + '</div>';
+    // \centering, sizes and \rowcolors are scoped to the table environment they sit in
+    var endTab = /\\end\s*\{table\*?\}/g, em2, cut = -1;
+    while ((em2 = endTab.exec(text))) cut = em2.index + em2[0].length;
+    var after = cut >= 0 ? text.slice(cut) : text;
+    if (cut >= 0) { ctx.center = false; ctx.size = null; ctx.rc = null; }
+    var rcRe = /\\rowcolors\*?\s*(?:\[[^\]]*\])?\s*\{(\d+)\}\s*\{([^}]*)\}\s*\{([^}]*)\}/g, rcm, lastRc = null;
+    while ((rcm = rcRe.exec(after))) lastRc = rcm;
+    if (lastRc) ctx.rc = { start: +lastRc[1], c1: lastRc[2].trim() ? colorCss(null, lastRc[2]) : null, c2: lastRc[3].trim() ? colorCss(null, lastRc[3]) : null };
+    var sz = sizeIn(after); if (sz) ctx.size = sz;
+    if (/\\centering|\\begin\s*\{center\}/.test(after)) ctx.center = true;
+    return { headCaps: headCaps, tailCaps: tailCaps, hasEnd: !!m1, other: other };
+  }
+
+  function build() {
+    var s = extractDefs(stripComments(src));
+    var envRe = /\\begin\s*\{(tabular\*|tabular|tabularx|tabulary|longtable\*|longtable|array)\}/g;
+    var segs = [], pos = 0, m;
+    while (true) {
+      envRe.lastIndex = pos;
+      m = envRe.exec(s);
+      if (!m) { segs.push({ text: s.slice(pos) }); break; }
+      var name = m[1], end = findEnd(s, m.index + m[0].length, name);
+      if (end < 0) { W('Missing \\end{' + name + '}'); segs.push({ text: s.slice(pos, m.index) }); segs.push({ env: name, body: s.slice(m.index + m[0].length) }); pos = s.length; break; }
+      segs.push({ text: s.slice(pos, m.index) });
+      segs.push({ env: name, body: s.slice(m.index + m[0].length, end) });
+      var em = /\\end\s*\{[^}]*\}/y; em.lastIndex = end; pos = end + em.exec(s)[0].length;
+    }
+    if (!segs.some(function (x) { return x.env; })) {
+      var cx = extractCaptions(s), bare = cx.rest.replace(/\\(begin|end)\s*\{(table\*?|center)\}(\[[^\]]*\])?/g, '').replace(/\\centering|\\label\s*\{[^}]*\}/g, '');
+      if (/&/.test(bare)) segs = [{ text: s.replace(/\\(begin|end)\s*\{[^}]*\}/g, function (x) { return /table|center/.test(x) ? '' : x; }) }, { env: 'bare', body: bare }];
+    }
+    var blocks = [], ctx = { size: null, center: false }, pending = '', lastTable = -1;
+    segs.forEach(function (sg, idx) {
+      if (sg.env) {
+        var r = envTable(sg.env, sg.body, { size: ctx.size, rc: ctx.rc });
+        if (!r.html) return;
+        var cap = pending; pending = '';
+        (r.caps || []).forEach(function (c) { cap += capHtml(c, true); });
+        blocks.push('<div class="fig' + (ctx.center ? ' center' : '') + '">' + cap + r.html + '</div>');
+        lastTable = blocks.length - 1;
+      } else {
+        var t = textSeg(sg.text, ctx);
+        if (t.other) blocks.push('<div class="fig">' + t.other + '</div>');
+        if (t.headCaps) {
+          if (lastTable >= 0 && (t.hasEnd || idx === segs.length - 1)) blocks[lastTable] = blocks[lastTable].replace(/<\/div>$/, t.headCaps + '</div>');
+          else pending += t.headCaps;
+        }
+        pending += t.tailCaps;
+      }
+    });
+    if (pending) blocks.push('<div class="fig">' + pending + '</div>');
+    return blocks.join('');
+  }
+
+  var html = '';
+  try { html = build(); } catch (e) { W('Internal error: ' + e.message); }
+  return { html: html, warnings: Object.keys(warns) };
+}
+
+root.LTX = { render: render };
+})(typeof window !== 'undefined' ? window : globalThis);
+
+</script>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var q = new URLSearchParams(location.search);
+  var store = {
+    get: function (k) { try { return JSON.parse(localStorage.getItem(k)); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  };
+
+  var EX = {
+    'Results table (booktabs)': String.raw`\begin{table}[t]
+\centering
+\caption{Open-set results (AUROC / OSCR).}
+\small
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{CIFAR-10} & \multicolumn{2}{c}{TinyImageNet} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Method & AUROC & OSCR & AUROC & OSCR \\
+\midrule
+MSP & 91.0 & 87.2 & 71.2 & 62.5 \\
+ARPL & 91.7 & 88.0 & 74.1 & 65.4 \\
+\textbf{Ours} & \textbf{94.3} & \textbf{91.8} & \textbf{78.6} & \textbf{70.2} \\
+\bottomrule
+\end{tabular}
+\end{table}`,
+    'Grid with multirow': String.raw`\begin{tabular}{|l|c|c|c|}
+\hline
+\multirow{2}{*}{Model} & \multicolumn{3}{c|}{Accuracy (\%)} \\
+\cline{2-4}
+ & Top-1 & Top-5 & Params \\
+\hline
+ResNet-50 & 76.1 & 92.9 & 25.6M \\
+ViT-B/16 & 81.1 & 95.6 & 86.6M \\
+\hline
+\end{tabular}`,
+    'Colors and checkmarks': String.raw`\rowcolors{2}{gray!12}{white}
+\begin{tabular}{lccc}
+\toprule
+Method & Pretrain & Aug. & Open-set \\
+\midrule
+A & \textcolor{green!60!black}{\ding{51}} & \textcolor{red}{\ding{55}} & $\checkmark$ \\
+B & \ding{55} & \ding{51} & \cellcolor{yellow!30}partial \\
+C & \ding{51} & \ding{51} & \ding{51} \\
+\bottomrule
+\end{tabular}`,
+    'Math cells': String.raw`\begin{tabular}{lcc}
+\toprule
+Loss & Form & Weight $\lambda$ \\
+\midrule
+Cross-entropy & $-\sum_i y_i \log p_i$ & $1$ \\
+Margin & $\max(0,\, m - s_y + s_j)$ & $\lambda \in [0,1]$ \\
+Entropy & $-\sum_k p_k \log p_k$ & $0.1 \pm 0.02$ \\
+\bottomrule
+\end{tabular}`,
+    'Just rows': 'Method & AUROC & F1 \\\\\nA & 0.91 & 0.80 \\\\\nB & 0.94 & 0.85 \\\\'
+  };
+
+  var prefs = store.get('ltx:prefs') || {};
+  if (q.get('theme')) prefs.paper = q.get('theme') !== 'dark';
+  if (q.get('zoom')) prefs.zoom = parseFloat(q.get('zoom'));
+  if (q.get('layout')) prefs.layout = q.get('layout');
+  if (q.get('code')) prefs.code = q.get('code') !== '0';
+  if (prefs.paper === undefined) prefs.paper = true;
+  if (!prefs.zoom) prefs.zoom = 1.25;
+  if (!prefs.layout) prefs.layout = innerWidth < 760 ? 'stack' : 'side';
+  if (prefs.code === undefined) prefs.code = true;
+  function savePrefs() { store.set('ltx:prefs', prefs); }
+
+  var src = $('src'), out = $('out'), pp = $('pp'), warn = $('warn'), main = $('main');
+  Object.keys(EX).forEach(function (k) { var o = document.createElement('option'); o.value = k; o.textContent = k; $('ex').appendChild(o); });
+
+  function applyPrefs() {
+    pp.classList.toggle('dark', !prefs.paper);
+    $('paper').textContent = prefs.paper ? 'Paper' : 'Dark';
+    $('paper').classList.toggle('on', prefs.paper);
+    out.style.zoom = prefs.zoom;
+    $('zl').textContent = Math.round(prefs.zoom * 100) + '%';
+    main.className = !prefs.code ? 'nocode' : prefs.layout === 'stack' ? 'stack' : '';
+    $('code').classList.toggle('on', prefs.code);
+    $('layout').textContent = prefs.layout === 'stack' ? 'Stacked' : 'Side by side';
+  }
+
+  function render() {
+    var text = src.value;
+    store.set('ltx:src', text);
+    var r = window.LTX.render(text);
+    out.innerHTML = r.html || '<div class="empty">Paste a LaTeX table on the left and it shows up here.</div>';
+    if (r.warnings.length) {
+      warn.style.display = 'block';
+      warn.textContent = 'Notes: ' + r.warnings.join('  ·  ');
+    } else warn.style.display = 'none';
+  }
+  var timer;
+  function later() { clearTimeout(timer); timer = setTimeout(render, 120); }
+
+  src.addEventListener('input', later);
+  $('ex').onchange = function () { if (this.value) { src.value = EX[this.value]; render(); this.value = ''; } };
+  $('paper').onclick = function () { prefs.paper = !prefs.paper; savePrefs(); applyPrefs(); };
+  $('zo').onclick = function () { prefs.zoom = Math.max(0.4, Math.round((prefs.zoom - 0.1) * 100) / 100); savePrefs(); applyPrefs(); };
+  $('zi').onclick = function () { prefs.zoom = Math.min(3, Math.round((prefs.zoom + 0.1) * 100) / 100); savePrefs(); applyPrefs(); };
+  $('fit').onclick = function () {
+    out.style.zoom = 1;
+    var nat = 0;
+    Array.prototype.forEach.call(out.querySelectorAll('.fig'), function (f) { nat = Math.max(nat, f.scrollWidth); });
+    var cs = getComputedStyle(pp), avail = pp.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    if (nat > 0) prefs.zoom = Math.max(0.4, Math.min(3, Math.floor(avail / nat * 100) / 100));
+    savePrefs(); applyPrefs();
+  };
+  $('code').onclick = function () { prefs.code = !prefs.code; savePrefs(); applyPrefs(); };
+  $('layout').onclick = function () { prefs.layout = prefs.layout === 'stack' ? 'side' : 'stack'; prefs.code = true; savePrefs(); applyPrefs(); };
+  $('clear').onclick = function () { src.value = ''; render(); src.focus(); };
+  $('copy').onclick = function () {
+    var done = function () { $('copy').textContent = 'Copied'; setTimeout(function () { $('copy').textContent = 'Copy code'; }, 1200); };
+    var fallback = function () { src.select(); try { document.execCommand('copy'); done(); } catch (e) {} };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(src.value).then(done, fallback); else fallback();
+  };
+  ['dragenter', 'dragover'].forEach(function (ev) { src.addEventListener(ev, function (e) { e.preventDefault(); src.classList.add('drag'); }); });
+  ['dragleave', 'drop'].forEach(function (ev) { src.addEventListener(ev, function () { src.classList.remove('drag'); }); });
+  src.addEventListener('drop', function (e) {
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (!f) return;
+    e.preventDefault();
+    var fr = new FileReader(); fr.onload = function () { src.value = fr.result; render(); }; fr.readAsText(f);
+  });
+
+  var saved = store.get('ltx:src');
+  src.value = (typeof saved === 'string' && saved.trim()) ? saved : EX['Results table (booktabs)'];
+  applyPrefs();
+  render();
+  // KaTeX loads from a CDN; re-render when it (and its fonts) are ready
+  window.addEventListener('load', render);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { render(); });
+})();
+</script>
+</body>
+</html>
