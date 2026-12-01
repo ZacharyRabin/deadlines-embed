@@ -18,12 +18,17 @@
   .title { font-weight:600; letter-spacing:.04em; color:var(--accent); margin-right:auto; white-space:nowrap; }
   .tools { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
   .tools .zl { min-width:3.2em; text-align:center; color:var(--muted); font-variant-numeric:tabular-nums; }
-  main { flex:1; min-height:0; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.4fr); }
-  main.stack { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(110px,34%) minmax(0,1fr); }
-  main.nocode { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
-  main.nocode .editor { display:none; }
-  .editor { border-right:1px solid var(--line); display:flex; min-height:0; }
-  main.stack .editor { border-right:0; border-bottom:1px solid var(--line); }
+  main { flex:1; min-height:0; display:grid; grid-template-columns:1fr 8px 1.4fr; }
+  main.stack { grid-template-columns:minmax(0,1fr); }
+  main.nocode .editor, main.nocode .gutter { display:none; }
+  .editor { display:flex; min-height:0; min-width:0; }
+  .gutter { position:relative; background:var(--line); cursor:col-resize; touch-action:none; user-select:none; transition:background .12s; }
+  main.stack .gutter { cursor:row-resize; }
+  .gutter:hover, .gutter.drag { background:var(--accent); }
+  .gutter::after { content:""; position:absolute; left:50%; top:50%; width:2px; height:28px; margin:-14px 0 0 -1px; border-radius:2px; background:var(--muted); opacity:.8; }
+  main.stack .gutter::after { width:28px; height:2px; margin:-1px 0 0 -14px; }
+  .gutter:hover::after, .gutter.drag::after { background:#fff; }
+  main.dragging textarea, main.dragging .paper { pointer-events:none; user-select:none; }
   textarea { flex:1; width:100%; resize:none; border:0; outline:0; padding:12px; background:var(--bg); color:var(--fg);
     font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; tab-size:2; white-space:pre; overflow:auto; }
   textarea.drag { background:#232a33; }
@@ -64,7 +69,8 @@
     </div>
   </header>
   <main id="main">
-    <section class="editor"><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste a tabular / table environment, or just rows like:&#10;a &amp; b &amp; c \\&#10;1 &amp; 2 &amp; 3 \\&#10;&#10;(you can also drop a .tex file here)"></textarea></section>
+    <section class="editor" id="ed"><textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste a tabular / table environment, or just rows like:&#10;a &amp; b &amp; c \\&#10;1 &amp; 2 &amp; 3 \\&#10;&#10;(you can also drop a .tex file here)"></textarea></section>
+    <div class="gutter" id="gut" role="separator" tabindex="0" aria-label="Drag to resize the code and preview panes" title="Drag to resize · double-click to reset"></div>
     <section class="preview">
       <div class="paper" id="pp"><div id="out"></div></div>
       <div id="warn"></div>
@@ -1029,6 +1035,7 @@ Entropy & $-\sum_k p_k \log p_k$ & $0.1 \pm 0.02$ \\
   if (!prefs.zoom) prefs.zoom = 1.25;
   if (!prefs.layout) prefs.layout = innerWidth < 760 ? 'stack' : 'side';
   if (prefs.code === undefined) prefs.code = true;
+  if (!(prefs.split >= 10 && prefs.split <= 90)) prefs.split = 40;
   function savePrefs() { store.set('ltx:prefs', prefs); }
 
   var src = $('src'), out = $('out'), pp = $('pp'), warn = $('warn'), main = $('main');
@@ -1041,6 +1048,11 @@ Entropy & $-\sum_k p_k \log p_k$ & $0.1 \pm 0.02$ \\
     out.style.zoom = prefs.zoom;
     $('zl').textContent = Math.round(prefs.zoom * 100) + '%';
     main.className = !prefs.code ? 'nocode' : prefs.layout === 'stack' ? 'stack' : '';
+    main.style.gridTemplateColumns = main.style.gridTemplateRows = '';
+    if (prefs.code) {
+      var tpl = prefs.split + 'fr 8px ' + (100 - prefs.split) + 'fr';
+      if (prefs.layout === 'stack') { main.style.gridTemplateRows = tpl; } else main.style.gridTemplateColumns = tpl;
+    } else main.style.gridTemplateColumns = 'minmax(0,1fr)';
     $('code').classList.toggle('on', prefs.code);
     $('layout').textContent = prefs.layout === 'stack' ? 'Stacked' : 'Side by side';
   }
@@ -1057,6 +1069,28 @@ Entropy & $-\sum_k p_k \log p_k$ & $0.1 \pm 0.02$ \\
   }
   var timer;
   function later() { clearTimeout(timer); timer = setTimeout(render, 120); }
+
+  // draggable divider between the code and the preview
+  var gut = $('gut');
+  function setSplit(v, save) { prefs.split = Math.max(10, Math.min(90, v)); applyPrefs(); if (save) savePrefs(); }
+  gut.addEventListener('pointerdown', function (e) {
+    e.preventDefault(); gut.setPointerCapture(e.pointerId); gut.classList.add('drag'); main.classList.add('dragging');
+  });
+  gut.addEventListener('pointermove', function (e) {
+    if (!gut.classList.contains('drag')) return;
+    var r = main.getBoundingClientRect();
+    var v = prefs.layout === 'stack' ? (e.clientY - r.top) / r.height * 100 : (e.clientX - r.left) / r.width * 100;
+    setSplit(v, false);
+  });
+  function endDrag() { if (gut.classList.contains('drag')) { gut.classList.remove('drag'); main.classList.remove('dragging'); savePrefs(); } }
+  gut.addEventListener('pointerup', endDrag);
+  gut.addEventListener('pointercancel', endDrag);
+  gut.addEventListener('dblclick', function () { setSplit(40, true); });
+  gut.addEventListener('keydown', function (e) {
+    var back = prefs.layout === 'stack' ? 'ArrowUp' : 'ArrowLeft', fwd = prefs.layout === 'stack' ? 'ArrowDown' : 'ArrowRight';
+    if (e.key === back) { setSplit(prefs.split - 3, true); e.preventDefault(); }
+    else if (e.key === fwd) { setSplit(prefs.split + 3, true); e.preventDefault(); }
+  });
 
   src.addEventListener('input', later);
   $('ex').onchange = function () { if (this.value) { src.value = EX[this.value]; render(); this.value = ''; } };
